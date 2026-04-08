@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reporte Semanal - Dashboard</title>
+    <link rel="icon" href="logo.png">
+   <!-- Tailwind CSS para los estilos -->
+     <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js para las gráficas -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Iconos de Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        /* Evitar cortes a la mitad de las gráficas al exportar en PDF */
+        .avoid-break { page-break-inside: avoid; }
+    </style>
+</head>
+<body class="text-slate-800 p-4 md:p-8">
+
+    <div id="app" class="max-w-7xl mx-auto space-y-6">
+        <!-- El contenido se inyectará aquí mediante JavaScript -->
+    </div>
+
+<script>
+    // --- ESTADO Y DATOS INICIALES ---
+    let state = {
+        isEditing: false,
+        reportTitle: "Weekly Report – MEXICO OFFICE",
+        week1Label: "Semana 3",
+        week2Label: "Semana 4",
+        categories: [
+            {
+                name: "E2E",
+                w1: { projects: 12, starts: 12500, completes: 3200, cr: 25.60 },
+                w2: { projects: 12, starts: 9658, completes: 2559, cr: 26.42 }
+            },
+            {
+                name: "Full",
+                w1: { projects: 35, starts: 20616, completes: 4884, cr: 23.69 },
+                w2: { projects: 37, starts: 21256, completes: 5278, cr: 24.83 }
+            },
+            {
+                name: "Sample",
+                w1: { projects: 40, starts: 27640, completes: 5650, cr: 20.44 },
+                w2: { projects: 48, starts: 20575, completes: 3974, cr: 19.31 }
+            }
+        ],
+        notes: "El volumen de los completes está a la baja principalmente por el cierre de los trackings Sample y de Advance.\nCR total subió a 22.90% dentro del rango objetivo.\nLa tasa mejoró para los 3 proyectos. El mejor desempeño fue para los proyectos Sample.\nEl aumento de la CR en sample se dio por el cierre de 2 proyectos que nos estaban afectando: Nielsen y Restaurantes Premium.\nPunto clave para las próximas semanas: Mantener la CR de sample y seguir al alza. Y mantener las de E2E Y FULL."
+    };
+
+    // Variables para las gráficas
+    let chartInstances = {};
+
+    // --- UTILIDADES ---
+    const formatNumber = (num) => new Intl.NumberFormat('en-US').format(num);
+    
+    const calculateTrend = (w1, w2) => {
+        if (w1 === 0) return 0;
+        return (((w2 - w1) / w1) * 100).toFixed(2);
+    };
+
+    // --- RENDERIZADO PRINCIPAL ---
+    function render() {
+        const app = document.getElementById('app');
+        
+        // Destruir instancias de gráficas previas para evitar superposiciones
+        Object.values(chartInstances).forEach(chart => {
+            if (chart) chart.destroy();
+        });
+        chartInstances = {};
+
+        if (state.isEditing) {
+            app.innerHTML = getEditHTML();
+        } else {
+            app.innerHTML = getViewHTML();
+            drawCharts();
+        }
+        lucide.createIcons(); // Re-inicializar iconos
+    }
+
+    // --- VISTA: DASHBOARD ---
+    function getViewHTML() {
+        // Calcular Totales Globales
+        let tW1 = { projects: 0, starts: 0, completes: 0 };
+        let tW2 = { projects: 0, starts: 0, completes: 0 };
+        
+        state.categories.forEach(c => {
+            tW1.projects += c.w1.projects; tW1.starts += c.w1.starts; tW1.completes += c.w1.completes;
+            tW2.projects += c.w2.projects; tW2.starts += c.w2.starts; tW2.completes += c.w2.completes;
+        });
+
+        // Calcular CR Global
+        let crW1 = tW1.starts ? ((tW1.completes / tW1.starts) * 100) : 0;
+        let crW2 = tW2.starts ? ((tW2.completes / tW2.starts) * 100) : 0;
+
+        return `
+            <!-- Header -->
+            <header class="flex flex-col md:flex-row md:items-center justify-between bg-white p-6 rounded-2xl shadow-sm border border-slate-200 fade-in avoid-break">
+                <div>
+                    <h1 class="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                        <i data-lucide="bar-chart-3" class="text-blue-600"></i>
+                        ${state.reportTitle}
+                    </h1>
+                    <p class="text-slate-500 mt-1">Comparativa: ${state.week1Label} vs ${state.week2Label}</p>
+                </div>
+                
+                <!-- BOTONES DE ACCIÓN Y EXPORTACIÓN -->
+                <div id="action-buttons" class="flex flex-wrap items-center gap-3 mt-4 md:mt-0">
+                    <button onclick="toggleEdit()" class="flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold transition-colors shadow-sm">
+                        <i data-lucide="edit-3" class="w-5 h-5"></i> Actualizar Datos
+                    </button>
+                </div>
+            </header>
+
+            <!-- KPIs Globales con Gráficas Individuales -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 fade-in avoid-break" style="animation-delay: 0.1s;">
+                ${getKPICardWithChart("globalProjects", "Total Projects", tW1.projects, tW2.projects, calculateTrend(tW1.projects, tW2.projects), "file-text", "indigo")}
+                ${getKPICardWithChart("globalStarts", "Total Starts", tW1.starts, tW2.starts, calculateTrend(tW1.starts, tW2.starts), "play-circle", "amber")}
+                ${getKPICardWithChart("globalCompletes", "Total Completes", tW1.completes, tW2.completes, calculateTrend(tW1.completes, tW2.completes), "check-circle", "emerald")}
+                ${getKPICardWithChart("globalCr", "Conversion Rate", crW1, crW2, (crW2 - crW1).toFixed(2), "percent", "blue", true)}
+            </div>
+
+            <!-- Desglose por Proyecto con Gráficas Múltiples y Datos Cruzados -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 fade-in" style="animation-delay: 0.2s;">
+                ${getBreakdownCard("Proyectos", "projects", "file-text", "indigo")}
+                ${getBreakdownCard("Starts", "starts", "play-circle", "amber")}
+                ${getBreakdownCard("Completes", "completes", "check-circle", "emerald")}
+                ${getBreakdownCard("Conversion Rate", "cr", "percent", "blue", true)}
+            </div>
+
+            <!-- Notas Cualitativas -->
+            <div class="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200 fade-in avoid-break" style="animation-delay: 0.3s;">
+                <h3 class="text-xl font-bold text-slate-800 mb-6 flex items-center gap-2">
+                    <i data-lucide="alert-circle" class="text-purple-600"></i>
+                    Análisis y Puntos Clave
+                </h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-4">
+                    ${state.notes.split('\n').filter(n => n.trim() !== '').map((note, idx) => `
+                        <div class="flex items-start gap-3">
+                            <div class="flex-shrink-0 w-6 h-6 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center font-bold text-xs mt-0.5">
+                                ${idx + 1}
+                            </div>
+                            <p class="text-slate-700 leading-relaxed text-sm">${note}</p>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    function getKPICardWithChart(id, title, w1, w2, trend, icon, color, isCr = false) {
+        const isPositive = trend >= 0;
+        const trendColor = isPositive ? 'text-emerald-600 bg-emerald-50' : 'text-rose-600 bg-rose-50';
+        const trendIcon = isPositive ? 'trending-up' : 'trending-down';
+        const displayTrend = Math.abs(trend);
+        const valStr = isCr ? w2.toFixed(2) + "%" : formatNumber(w2);
+
+        return `
+        <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-2">
+                <div class="flex items-center gap-2">
+                    <div class="p-1.5 bg-${color}-50 text-${color}-600 rounded-lg">
+                        <i data-lucide="${icon}" class="w-5 h-5"></i>
+                    </div>
+                    <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">${title}</p>
+                </div>
+                <div class="flex items-center px-2 py-1 rounded text-[15px] font-bold ${trendColor}">
+                    <i data-lucide="${trendIcon}" class="w-4 h-4 mr-1"></i>
+                    <span>${displayTrend}%</span>
+                </div>
+            </div>
+            <h3 class="text-3xl font-black text-slate-800 mb-2">${valStr}</h3>
+            <div class="relative w-full h-20 mt-4">
+                <canvas id="${id}Chart"></canvas>
+            </div>
+        </div>`;
+    }
+
+    function getBreakdownCard(title, metric, icon, color, isCr = false) {
+        return `
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 avoid-break">
+            <h3 class="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2 border-b pb-2">
+                <i data-lucide="${icon}" class="text-${color}-500"></i> Desglose: ${title}
+            </h3>
+            
+            <div class="grid grid-cols-3 gap-3 mb-6">
+                ${state.categories.map(cat => {
+                    let w1 = cat.w1[metric];
+                    let w2 = cat.w2[metric];
+                    let trend = metric === 'cr' ? (w2 - w1).toFixed(2) : calculateTrend(w1, w2);
+                    let isPos = trend >= 0;
+                    let tColor = isPos ? 'text-emerald-600' : 'text-rose-600';
+                    let valStr = isCr ? w2.toFixed(2) + "%" : formatNumber(w2);
+                    return `
+                    <div class="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                        <p class="text-[10px] font-bold text-slate-500 uppercase mb-1">${cat.name}</p>
+                        <p class="text-lg font-black text-slate-800">${valStr}</p>
+                        <p class="text-[10px] font-bold ${tColor} flex items-center mt-1">
+                            ${trend > 0 ? '+' : ''}${trend}${isCr ? '' : '%'} vs ant.
+                        </p>
+                    </div>`;
+                }).join('')}
+            </div>
+
+            <!-- NUEVA SECCIÓN: GRÁFICAS APILADAS -->
+            <div class="mt-6 avoid-break border-t border-slate-100 pt-5">
+                <h4 class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-4 text-center">Comparativa: ${state.week1Label} vs ${state.week2Label}</h4>
+                <div class="relative w-full h-56">
+                    <canvas id="stacked${metric}Chart"></canvas>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    // --- VISTA: EDICIÓN (FORMULARIO) ---
+    function getEditHTML() {
+        return `
+            <div class="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-blue-200 fade-in">
+                <div class="flex justify-between items-center mb-6 border-b pb-4">
+                    <h2 class="text-2xl font-bold flex items-center gap-2 text-slate-800">
+                        <i data-lucide="edit" class="text-blue-600"></i> Panel de Captura de Datos
+                    </h2>
+                    <button onclick="toggleEdit()" class="text-slate-500 hover:text-slate-700 font-medium px-4 py-2 bg-slate-100 rounded-lg">
+                        Cancelar
+                    </button>
+                </div>
+
+                <form id="dataForm" onsubmit="saveData(event)" class="space-y-8">
+                    <!-- Información General (Título y Semanas) -->
+                    <div class="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-5">
+                        <h3 class="text-md font-bold text-slate-800 border-b pb-2">Información del Reporte</h3>
+                        <div>
+                            <label class="block text-sm font-semibold text-slate-700 mb-1">Título Principal del Reporte</label>
+                            <input type="text" id="reportTitleInput" value="${state.reportTitle}" class="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" required>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div>
+                                <label class="block text-sm font-semibold text-slate-700 mb-1">Nombre Semana Anterior</label>
+                                <input type="text" id="w1Label" value="${state.week1Label}" class="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" required>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-semibold text-slate-700 mb-1">Nombre Semana Actual</label>
+                                <input type="text" id="w2Label" value="${state.week2Label}" class="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" required>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Categorías -->
+                    <div class="space-y-6">
+                        <h3 class="text-lg font-bold text-slate-800 border-b pb-2">Datos por Proyecto</h3>
+                        ${state.categories.map((cat, idx) => `
+                            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
+                                <div class="absolute left-0 top-0 bottom-0 w-1.5 bg-indigo-500"></div>
+                                <h4 class="font-bold text-lg mb-4 ml-2 text-indigo-900">${cat.name}</h4>
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 ml-2">
+                                    <!-- Semana 1 -->
+                                    <div class="space-y-3">
+                                        <p class="font-semibold text-slate-500 text-sm uppercase">Semana Anterior</p>
+                                        <div class="grid grid-cols-2 gap-3">
+                                            <div>
+                                                <label class="block text-xs text-slate-500 mb-1">Projects</label>
+                                                <input type="number" id="c${idx}_w1_p" value="${cat.w1.projects}" class="w-full p-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 outline-none">
+                                            </div>
+                                            <div>
+                                                <label class="block text-xs text-slate-500 mb-1">Starts</label>
+                                                <input type="number" id="c${idx}_w1_s" value="${cat.w1.starts}" class="w-full p-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 outline-none">
+                                            </div>
+                                            <div>
+                                                <label class="block text-xs text-slate-500 mb-1">Completes</label>
+                                                <input type="number" id="c${idx}_w1_c" value="${cat.w1.completes}" class="w-full p-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 outline-none">
+                                            </div>
+                                            <div>
+                                                <label class="block text-xs text-slate-500 mb-1">CR (%)</label>
+                                                <input type="number" step="0.01" id="c${idx}_w1_cr" value="${cat.w1.cr}" class="w-full p-2 border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 outline-none">
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <!-- Semana 2 -->
+                                    <div class="space-y-3">
+                                        <p class="font-semibold text-blue-600 text-sm uppercase">Semana Actual</p>
+                                        <div class="grid grid-cols-2 gap-3">
+                                            <div>
+                                                <label class="block text-xs text-slate-500 mb-1">Projects</label>
+                                                <input type="number" id="c${idx}_w2_p" value="${cat.w2.projects}" class="w-full p-2 border border-blue-300 bg-blue-50 rounded focus:ring-1 focus:ring-blue-500 outline-none">
+                                            </div>
+                                            <div>
+                                                <label class="block text-xs text-slate-500 mb-1">Starts</label>
+                                                <input type="number" id="c${idx}_w2_s" value="${cat.w2.starts}" class="w-full p-2 border border-blue-300 bg-blue-50 rounded focus:ring-1 focus:ring-blue-500 outline-none">
+                                            </div>
+                                            <div>
+                                                <label class="block text-xs text-slate-500 mb-1">Completes</label>
+                                                <input type="number" id="c${idx}_w2_c" value="${cat.w2.completes}" class="w-full p-2 border border-blue-300 bg-blue-50 rounded focus:ring-1 focus:ring-blue-500 outline-none">
+                                            </div>
+                                            <div>
+                                                <label class="block text-xs text-slate-500 mb-1">CR (%)</label>
+                                                <input type="number" step="0.01" id="c${idx}_w2_cr" value="${cat.w2.cr}" class="w-full p-2 border border-blue-300 bg-blue-50 rounded focus:ring-1 focus:ring-blue-500 outline-none">
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <!-- Notas -->
+                    <div>
+                        <h3 class="text-lg font-bold text-slate-800 border-b pb-2 mb-4">Análisis y Puntos Clave</h3>
+                        <p class="text-xs text-slate-500 mb-2">Escribe cada punto clave en una nueva línea.</p>
+                        <textarea id="notesArea" rows="6" class="w-full p-4 border border-slate-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none leading-relaxed">${state.notes}</textarea>
+                    </div>
+
+                    <!-- Botón Guardar -->
+                    <div class="flex justify-end pt-4">
+                        <button type="submit" class="flex items-center gap-2 px-8 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-lg transition-colors text-lg">
+                            <i data-lucide="save"></i> Guardar y Generar Reporte
+                        </button>
+                    </div>
+                </form>
+            </div>
+        `;
+    }
+
+    // --- LOGICA E INTERACCION ---
+    function toggleEdit() {
+        state.isEditing = !state.isEditing;
+        render();
+    }
+
+    function saveData(e) {
+        e.preventDefault();
+        
+        state.reportTitle = document.getElementById('reportTitleInput').value;
+        state.week1Label = document.getElementById('w1Label').value;
+        state.week2Label = document.getElementById('w2Label').value;
+        state.notes = document.getElementById('notesArea').value;
+
+        // Recuperar datos de los inputs
+        state.categories.forEach((cat, idx) => {
+            cat.w1.projects = parseFloat(document.getElementById(`c${idx}_w1_p`).value) || 0;
+            cat.w1.starts = parseFloat(document.getElementById(`c${idx}_w1_s`).value) || 0;
+            cat.w1.completes = parseFloat(document.getElementById(`c${idx}_w1_c`).value) || 0;
+            cat.w1.cr = parseFloat(document.getElementById(`c${idx}_w1_cr`).value) || 0;
+
+            cat.w2.projects = parseFloat(document.getElementById(`c${idx}_w2_p`).value) || 0;
+            cat.w2.starts = parseFloat(document.getElementById(`c${idx}_w2_s`).value) || 0;
+            cat.w2.completes = parseFloat(document.getElementById(`c${idx}_w2_c`).value) || 0;
+            cat.w2.cr = parseFloat(document.getElementById(`c${idx}_w2_cr`).value) || 0;
+        });
+
+        state.isEditing = false;
+        render();
+    }
+
+    // --- GRÁFICAS (Chart.js) ---
+    function drawCharts() {
+        const labels = [state.week1Label, state.week2Label];
+        const colors = ['#6366f1', '#f59e0b', '#ec4899']; // Indigo, Amber, Pink
+
+        // 1. Gráficas de Totales (Barras Horizontales)
+        const drawGlobalBarChart = (id, w1, w2, colorHex, isCr = false) => {
+            const ctx = document.getElementById(id).getContext('2d');
+            const maxValue = Math.max(w1, w2); 
+            
+            chartInstances[id] = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: [state.week1Label, state.week2Label],
+                    datasets: [{
+                        data: [w1, w2],
+                        backgroundColor: ['#cbd5e1', colorHex], 
+                        borderRadius: 4,
+                        barPercentage: 0.7,
+                        categoryPercentage: 0.9
+                    }]
+                },
+                plugins: [{
+                    id: 'inlineLabels',
+                    afterDatasetsDraw(chart) {
+                        const { ctx, data } = chart;
+                        ctx.save();
+                        ctx.font = 'bold 12px Inter, sans-serif';
+                        ctx.fillStyle = '#475569';
+                        ctx.textAlign = 'left';
+                        ctx.textBaseline = 'middle';
+
+                        chart.getDatasetMeta(0).data.forEach((datapoint, index) => {
+                            const value = data.datasets[0].data[index];
+                            const text = isCr ? value.toFixed(2) + '%' : formatNumber(value);
+                            ctx.fillText(text, datapoint.x + 8, datapoint.y);
+                        });
+                        ctx.restore();
+                    }
+                }],
+                options: {
+                    indexAxis: 'y', 
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: false,
+                    layout: { padding: { right: 55 } },
+                    plugins: { 
+                        legend: { display: false }, 
+                        tooltip: { 
+                            enabled: true,
+                            callbacks: {
+                                label: function(context) {
+                                    let val = isCr ? context.raw.toFixed(2) + '%' : formatNumber(context.raw);
+                                    return ' ' + val;
+                                }
+                            }
+                        } 
+                    },
+                    scales: { 
+                        x: { display: false, grid: { display: false }, max: maxValue * 1.25 }, 
+                        y: { display: true, grid: { display: false }, border: { display: false }, ticks: { color: '#64748b', font: { size: 11, family: 'Inter', weight: '500' } } } 
+                    }
+                }
+            });
+        };
+
+        let tW1 = { projects: 0, starts: 0, completes: 0 };
+        let tW2 = { projects: 0, starts: 0, completes: 0 };
+        state.categories.forEach(c => {
+            tW1.projects += c.w1.projects; tW1.starts += c.w1.starts; tW1.completes += c.w1.completes;
+            tW2.projects += c.w2.projects; tW2.starts += c.w2.starts; tW2.completes += c.w2.completes;
+        });
+        let crW1 = tW1.starts ? ((tW1.completes / tW1.starts) * 100) : 0;
+        let crW2 = tW2.starts ? ((tW2.completes / tW2.starts) * 100) : 0;
+
+        drawGlobalBarChart('globalProjectsChart', tW1.projects, tW2.projects, '#6366f1'); 
+        drawGlobalBarChart('globalStartsChart', tW1.starts, tW2.starts, '#f59e0b'); 
+        drawGlobalBarChart('globalCompletesChart', tW1.completes, tW2.completes, '#10b981'); 
+        drawGlobalBarChart('globalCrChart', crW1, crW2, '#3b82f6', true); 
+
+        // --- Gráficas de Barras Apiladas (Comparativa) ---
+        const drawStackedBarChart = (id, metric, colorHex, isCr = false) => {
+            const ctx = document.getElementById(id).getContext('2d');
+            const catNames = state.categories.map(c => c.name);
+            const dataW1 = state.categories.map(c => c.w1[metric]);
+            const dataW2 = state.categories.map(c => c.w2[metric]);
+
+            chartInstances[id] = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: catNames,
+                    datasets: [
+                        {
+                            label: state.week1Label,
+                            data: dataW1,
+                            backgroundColor: '#64748b', // Color gris (slate-500) para la semana anterior
+                            stack: 'Stack 0',
+                            barPercentage: 0.5
+                        },
+                        {
+                            label: state.week2Label,
+                            data: dataW2,
+                            backgroundColor: colorHex, // Color vibrante de la métrica para la semana actual
+                            stack: 'Stack 0',
+                            barPercentage: 0.5
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: false,
+                    plugins: {
+                        legend: { position: 'top', labels: { boxWidth: 12, font: {size: 11} } },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    let val = isCr ? context.raw.toFixed(2) + '%' : formatNumber(context.raw);
+                                    return ' ' + context.dataset.label + ': ' + val;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { stacked: true, grid: { display: false } },
+                        y: { stacked: true, display: true, border: { display: false } }
+                    }
+                },
+                plugins: [{
+                    // Plugin personalizado para dibujar los números en blanco dentro de los bloques
+                    id: 'stackedInlineLabels',
+                    afterDatasetsDraw(chart) {
+                        const { ctx } = chart;
+                        ctx.save();
+                        ctx.font = 'bold 11px Inter, sans-serif';
+                        ctx.fillStyle = '#ffffff'; // Texto en blanco
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+
+                        chart.data.datasets.forEach((dataset, datasetIndex) => {
+                            const meta = chart.getDatasetMeta(datasetIndex);
+                            if (!meta.hidden) {
+                                meta.data.forEach((element, index) => {
+                                    const value = dataset.data[index];
+                                    if (value > 0) {
+                                        // Calcula el centro exacto del segmento apilado
+                                        const yCenter = (element.base + element.y) / 2;
+                                        const text = isCr ? value.toFixed(2) + '%' : formatNumber(value);
+                                        ctx.fillText(text, element.x, yCenter);
+                                    }
+                                });
+                            }
+                        });
+                        ctx.restore();
+                    }
+                }]
+            });
+        };
+
+        // Dibujar las 4 gráficas apiladas usando la paleta de colores del reporte
+        drawStackedBarChart('stackedprojectsChart', 'projects', '#6366f1'); // Índigo
+        drawStackedBarChart('stackedstartsChart', 'starts', '#f59e0b'); // Ámbar
+        drawStackedBarChart('stackedcompletesChart', 'completes', '#10b981'); // Esmeralda
+        drawStackedBarChart('stackedcrChart', 'cr', '#3b82f6', true); // Azul
+    }
+
+    // Iniciar la app
+    render();
+</script>
+</body>
+</html>
